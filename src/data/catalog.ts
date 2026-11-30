@@ -46,6 +46,10 @@ export type NoteBlock = {
   points?: string[];
   diagramCaption?: string;
   diagramSvg?: string;
+  definitions?: { term: string; definition: string }[];
+  table?: { headers: string[]; rows: string[][]; caption?: string };
+  callouts?: { kind: string; title?: string; text: string }[];
+  captions?: string[];
 };
 
 export type ContentOrigin = "shipped" | "demo";
@@ -58,7 +62,7 @@ export type Topic = {
   diagram?: "wave" | "cell" | "balance";
   objectives?: string[];
   notes: NoteBlock[];
-  body?: string;
+  body?: unknown;
   questions: Question[];
   theory?: TheoryQuestion[];
   status?: "published" | "draft";

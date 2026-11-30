@@ -252,32 +252,38 @@ export function noteDocumentToNotes(body: unknown): NoteBlock[] {
       continue;
     }
 
-    // Objectives are surfaced via the topic's canonical objectives/learning_objectives
-    // field and rendered in a dedicated "Learning Objectives" section. Skip objective
-    // blocks here to avoid duplicating them as lesson content.
-    if (type === "objectives" || type === "objective" || type === "learning_objectives") {
-      continue;
-    }
-
-    if (
-      type === "bullet" ||
-      type === "bullets" ||
-      type === "list" ||
-      type === "points" ||
-      type === "checklist"
-    ) {
-      const target = ensure();
-      target.points = [...(target.points ?? []), ...(items.length ? items : text.split("\n").filter(Boolean))];
+    if (type === "definition" || type === "definitions" || type === "definition-block") {
+      const entries = Array.isArray(block.entries)
+        ? block.entries.map((entry) => {
+            const record = asRecord(entry);
+            return { term: textOf(record.term), definition: textOf(record.definition) };
+          }).filter((entry) => entry.term || entry.definition)
+        : [];
+      if (entries.length) ensure().definitions = entries;
       continue;
     }
 
     if (type === "table") {
-      const rows = Array.isArray(block.rows) ? block.rows : [];
-      const rendered = rows
-        .map((row) => (Array.isArray(row) ? row.map((cell) => textOf(cell)).join(" | ") : textOf(row)))
-        .filter(Boolean)
-        .join("\n");
-      if (rendered) ensure().paragraphs.push(rendered);
+      const headers = Array.isArray(block.headers) ? block.headers.map((cell) => textOf(cell)).filter(Boolean) : [];
+      const rows = Array.isArray(block.rows)
+        ? block.rows.map((row) => Array.isArray(row) ? row.map((cell) => textOf(cell)) : []).filter((row) => row.length)
+        : [];
+      if (headers.length || rows.length) ensure().table = { headers, rows, caption: textOf(block.caption) || undefined };
+      continue;
+    }
+
+    if (type === "callout" || type === "note" || type === "example") {
+      const target = ensure();
+      target.callouts = [...(target.callouts ?? []), {
+        kind: textOf(block.kind) || type,
+        title: textOf(block.title) || undefined,
+        text: text || textOf(block.message),
+      }].filter((callout) => callout.text);
+      continue;
+    }
+
+    if (type === "caption") {
+      if (text) ensure().captions = [...(ensure().captions ?? []), text];
       continue;
     }
 
@@ -392,7 +398,7 @@ export function topicToPayload(
     minutes: topic.minutes ?? 12,
     objectives: topic.objectives ?? [],
     learning_objectives: topic.objectives ?? [],
-    body: topic.body ?? {},
+    body: topic.body,
     questions: topic.questions ?? [],
     theory: topic.theory ?? [],
     source_keys: sourceKeys,

@@ -43,6 +43,16 @@ function createDefaultBlock(type: BlockType): NoteBlock {
       return { id, type: 'formula', latex: '' };
     case 'diagram':
       return { id, type: 'diagram', imageUrl: '', caption: '' };
+    case 'list':
+      return { id, type: 'list', ordered: false, items: [''] };
+    case 'definition':
+      return { id, type: 'definition', title: '', entries: [{ term: '', definition: '' }] };
+    case 'table':
+      return { id, type: 'table', headers: [''], rows: [['']] };
+    case 'callout':
+      return { id, type: 'callout', kind: 'note', title: '', text: '' };
+    case 'caption':
+      return { id, type: 'caption', text: '' };
   }
 }
 

@@ -47,7 +47,7 @@ export function InlineMathText({ text, className = "" }: { text: string; classNa
   // 1. Explicit math delimiters: \(...\), \[...\], $...$
   // 2. Common LaTeX macros & math tokens: \frac{...}{...}, \sqrt{...}, \mu, \alpha, \beta, \theta, \pi, \sigma, \lambda, \Delta, \vec{...}, \times, \cdot, \pm, \int, \partial
   // 3. Subscripts & superscripts: F_{12}, v_0, E_k, x^2, 10^5, m_1
-  const mathRegex = /(\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?:\$[^$\n]+\$)|(?:\\(?:frac|sqrt|mu|alpha|beta|gamma|delta|theta|pi|sigma|lambda|rho|omega|epsilon|phi|vec|bar|text|cdot|times|pm|int|partial|sum|prod|infty|deg|degree|Omega|approx|neq|leq|geq)\b(?:\{[^{}]*\}|_[a-zA-Z0-9{}]*|\^[a-zA-Z0-9{}]*)*)|(?:\b[a-zA-Z](?:_[a-zA-Z0-9{}]|\^[a-zA-Z0-9{}]|\_{[a-zA-Z0-9\+\-=]+}|\^{[a-zA-Z0-9\+\-=]+})+))/g;
+  const mathRegex = /(\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|(?:\$[^$\n]+\$)|(?:\\(?:frac|sqrt|mu|alpha|beta|gamma|delta|theta|pi|sigma|lambda|rho|omega|epsilon|phi|vec|bar|text|cdot|times|pm|int|partial|sum|prod|infty|deg|degree|Omega|approx|neq|leq|geq)\b(?:\{[^{}]*\}|_[a-zA-Z0-9{}]|\^[a-zA-Z0-9{}]*)*)|(?:\b[a-zA-Z](?:_[a-zA-Z0-9{}]|\^[a-zA-Z0-9{}]|\_{[a-zA-Z0-9\+\-=]+}|\^{[a-zA-Z0-9\+\-=]+})+))/g;
 
   const parts: React.ReactNode[] = [];
   let lastIndex = 0;
@@ -495,29 +495,59 @@ function ReadOnlyBlockContent({ block }: { block: NoteBlock }) {
         </div>
       );
 
-    case 'diagram':
+    case 'list':
       return (
-        <div className="mb-6 border border-[#E5E0D8] bg-[#FDFBF7] rounded-xl overflow-hidden shadow-sm">
-          <div className="p-4 flex justify-center">
-            {block.imageUrl ? (
-              <img
-                src={block.imageUrl}
-                alt={block.caption || 'Lesson Diagram'}
-                className="max-h-64 object-contain rounded-md"
-              />
-            ) : (
-              <div className="py-8 text-center text-[#8C827A] font-sans text-sm italic">
-                Diagram
-              </div>
-            )}
-          </div>
-          {block.caption && (
-            <div className="border-t border-[#E5E0D8] p-3 text-sm font-sans text-[#6B6B6B]">
-              <InlineMathText text={block.caption} />
-            </div>
+        <div className="mb-6">
+          {block.ordered ? (
+            <ol className="list-decimal pl-6 space-y-1.5 font-sans text-base leading-relaxed">
+              {block.items.map((item, index) => <li key={index}><InlineMathText text={item} /></li>)}
+            </ol>
+          ) : (
+            <ul className="list-disc pl-6 space-y-1.5 font-sans text-base leading-relaxed">
+              {block.items.map((item, index) => <li key={index}><InlineMathText text={item} /></li>)}
+            </ul>
           )}
         </div>
       );
+
+    case 'definition':
+      return (
+        <div className="mb-6 overflow-hidden rounded-2xl border border-[#E5DFD7]">
+          {block.title && <div className="border-b border-[#E5DFD7] bg-[#F9F6F0] px-4 py-2 font-semibold">{block.title}</div>}
+          <dl className="divide-y divide-[#E5DFD7]">
+            {block.entries.map((entry, index) => (
+              <div key={index} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(8rem,0.35fr)_1fr]">
+                <dt className="font-semibold text-[#1A4D2E]"><InlineMathText text={entry.term} /></dt>
+                <dd><InlineMathText text={entry.definition} /></dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      );
+
+    case 'table':
+      return (
+        <div className="mb-6 overflow-x-auto rounded-2xl border border-[#E5DFD7]">
+          {block.caption && <div className="border-b border-[#E5DFD7] px-4 py-2 text-sm font-semibold">{block.caption}</div>}
+          <table className="w-full border-collapse text-sm">
+            {block.headers.length > 0 && (
+              <thead><tr>{block.headers.map((header, index) => <th key={index} className="border-b border-[#E5DFD7] px-3 py-2 text-left"><InlineMathText text={header} /></th>)}</tr></thead>
+            )}
+            <tbody>{block.rows.map((row, rowIndex) => <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className="border-b border-[#E5DFD7] px-3 py-2"><InlineMathText text={cell} /></td>)}</tr>)}</tbody>
+          </table>
+        </div>
+      );
+
+    case 'callout':
+      return (
+        <div className="mb-6 rounded-2xl border border-[#D9CDAF] bg-[#FFF9E8] px-5 py-4">
+          {block.title && <div className="mb-1 font-semibold text-[#2A2422]"><InlineMathText text={block.title} /></div>}
+          <div className="font-sans leading-relaxed"><InlineMathText text={block.text} /></div>
+        </div>
+      );
+
+    case 'caption':
+      return <div className="mb-5 text-center text-sm italic text-[#6B6B6B]"><InlineMathText text={block.text} /></div>;
   }
 }
 
@@ -840,6 +870,42 @@ function EditableBlockContent({
 
     case 'formula':
       return <FormulaBlockEditor block={block} onUpdate={onUpdate} />;
+
+    case 'list':
+      return (
+        <div className="mb-6 space-y-2">
+          <label className="text-xs font-semibold text-[#8C827A]">{block.ordered ? 'Ordered list' : 'Unordered list'}</label>
+          <button type="button" onClick={() => onUpdate({ ordered: !block.ordered })} className="ml-2 text-xs text-[#1A4D2E] underline">Toggle numbered</button>
+          <AutoResizeTextarea value={block.items.join('\n')} onChange={(value) => onUpdate({ items: value.split('\n') })} placeholder="One item per line" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2" />
+        </div>
+      );
+
+    case 'definition':
+      return (
+        <div className="mb-6 space-y-2">
+          <input value={block.title || ''} onChange={(event) => onUpdate({ title: event.target.value })} placeholder="Definition title" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2" />
+          <textarea value={block.entries.map((entry) => `${entry.term} = ${entry.definition}`).join('\n')} onChange={(event) => onUpdate({ entries: event.target.value.split('\n').map((line) => { const index = line.indexOf('='); return index >= 0 ? { term: line.slice(0, index).trim(), definition: line.slice(index + 1).trim() } : { term: line.trim(), definition: '' }; }).filter((entry) => entry.term || entry.definition) })} rows={5} className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2 font-mono text-sm" placeholder="term = definition" />
+        </div>
+      );
+
+    case 'table':
+      return (
+        <div className="mb-6 space-y-2">
+          <input value={block.caption || ''} onChange={(event) => onUpdate({ caption: event.target.value })} placeholder="Table caption" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2" />
+          <textarea value={[block.headers.join(' | ') , ...block.rows.map((row) => row.join(' | '))].join('\n')} onChange={(event) => { const rows = event.target.value.split('\n').map((line) => line.split('|').map((cell) => cell.trim())).filter((row) => row.length); onUpdate({ headers: rows[0] || [], rows: rows.slice(1) }); }} rows={6} className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2 font-mono text-sm" />
+        </div>
+      );
+
+    case 'callout':
+      return (
+        <div className="mb-6 space-y-2">
+          <input value={block.title || ''} onChange={(event) => onUpdate({ title: event.target.value })} placeholder="Callout title" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2" />
+          <AutoResizeTextarea value={block.text} onChange={(value) => onUpdate({ text: value })} placeholder="Callout text" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2" />
+        </div>
+      );
+
+    case 'caption':
+      return <div className="mb-6"><AutoResizeTextarea value={block.text} onChange={(value) => onUpdate({ text: value })} placeholder="Caption" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2 text-center italic" /></div>;
 
     case 'diagram':
       return (

@@ -174,6 +174,36 @@ function TopicPage() {
                     <ParagraphContentRenderer text={paragraph} />
                   </div>
                 ))}
+                {block.definitions && block.definitions.length > 0 && (
+                  <dl className="mt-5 overflow-hidden rounded-2xl border border-line divide-y divide-line">
+                    {block.definitions.map((entry, entryIdx) => (
+                      <div key={`${entry.term}-${entryIdx}`} className="grid gap-2 px-4 py-3 sm:grid-cols-[minmax(8rem,0.35fr)_1fr]">
+                        <dt className="font-semibold text-primary"><InlineMathText text={entry.term} /></dt>
+                        <dd><InlineMathText text={entry.definition} /></dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+                {block.table && (
+                  <div className="mt-5 overflow-x-auto rounded-2xl border border-line">
+                    {block.table.caption && <div className="border-b border-line px-4 py-2 font-semibold">{block.table.caption}</div>}
+                    <table className="w-full border-collapse text-sm">
+                      {block.table.headers.length > 0 && (
+                        <thead><tr>{block.table.headers.map((header, headerIdx) => <th key={headerIdx} className="border-b border-line px-3 py-2 text-left"><InlineMathText text={header} /></th>)}</tr></thead>
+                      )}
+                      <tbody>{block.table.rows.map((row, rowIdx) => <tr key={rowIdx}>{row.map((cell, cellIdx) => <td key={cellIdx} className="border-b border-line px-3 py-2"><InlineMathText text={cell} /></td>)}</tr>)}</tbody>
+                    </table>
+                  </div>
+                )}
+                {block.callouts?.map((callout, calloutIdx) => (
+                  <div key={`${callout.kind}-${calloutIdx}`} className="mt-5 rounded-2xl border border-[#D9CDAF] bg-[#FFF9E8] px-5 py-4">
+                    {callout.title && <div className="mb-1 font-semibold"><InlineMathText text={callout.title} /></div>}
+                    <div><InlineMathText text={callout.text} /></div>
+                  </div>
+                ))}
+                {block.captions?.map((caption, captionIdx) => (
+                  <p key={`${caption.slice(0, 20)}-${captionIdx}`} className="mt-3 text-center text-sm italic text-muted"><InlineMathText text={caption} /></p>
+                ))}
                 {block.diagramSvg && (
                   <figure className="mt-5 overflow-hidden rounded-2xl border border-line bg-surface">
                     <div className="p-3" dangerouslySetInnerHTML={{ __html: block.diagramSvg }} />
