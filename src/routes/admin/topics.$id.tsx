@@ -6,7 +6,7 @@ import { cn } from "@/lib/cn";
 import { locateTopic, useContent } from "@/lib/content";
 import { NotePreviewRenderer } from "@/components/NotePreviewRenderer";
 import { useNoteStore } from "@/lib/useNoteStore";
-import { extractNotesFromImage } from "@/lib/extract-notes";
+import { extractNotesFromFiles } from "@/lib/extract-notes";
 import type { NoteBlock } from "@/lib/note-schema";
 import { TopicQuizOcrWorkspace } from "@/components/question-ocr/TopicQuizOcrWorkspace";
 import { OcrProcessingScreen } from "@/components/OcrProcessingScreen";
@@ -175,9 +175,10 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
   const refresh = useContent((s) => s.refresh);
   const [topic, setTopic] = useState<Topic>(structuredClone(initial));
   const [tab, setTab] = useState<"Details" | "Source" | "Note" | "Questions" | "Preview">("Details");
-  const [sources, setSources] = useState<{ name: string; url: string; type: string; file?: File }[]>([]);
+  const [sources, setSources] = useState<{ name: string; url: string; type: string; file?: File; key?: string }[]>([]);
   const [preview, setPreview] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrProgress, setOcrProgress] = useState<string>("");
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -212,15 +213,17 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
 
   // Initialize and load topic in Zustand store on mount
   useEffect(() => {
+    const backendBody = topic.body as any;
+    const richBlocks = backendBody && Array.isArray(backendBody.blocks) ? backendBody.blocks : null;
     loadTopic(topic.id, {
-      subject: subject.name,
-      topic: topic.title.toUpperCase(),
-      title: topic.title,
-      subtitle: topic.summary || "",
-      meta: `${topic.minutes || 10} min · ${topic.questions.length} questions · 2 theory`,
-      blocks: catalogNotesToDocBlocks(topic.notes, topic.objectives),
+      subject: typeof backendBody?.subject === "string" ? backendBody.subject : subject.name,
+      topic: typeof backendBody?.topic === "string" ? backendBody.topic : topic.title.toUpperCase(),
+      title: typeof backendBody?.title === "string" ? backendBody.title : topic.title,
+      subtitle: typeof backendBody?.subtitle === "string" ? backendBody.subtitle : topic.summary || "",
+      meta: typeof backendBody?.meta === "string" ? backendBody.meta : `${topic.minutes || 10} min · ${topic.questions.length} questions · 2 theory`,
+      blocks: richBlocks ? richBlocks : catalogNotesToDocBlocks(topic.notes, topic.objectives),
     });
-  }, [topic.id, subject.name, topic.title, topic.summary, topic.minutes, topic.questions.length, topic.objectives, loadTopic]);
+  }, [topic.id, subject.name, topic.title, topic.summary, topic.minutes, topic.questions.length, topic.objectives, topic.body, loadTopic]);
 
   // Restore source-file previews from the backend when reopening a saved draft.
   useEffect(() => {
@@ -230,7 +233,8 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
       keys.map((key) => ({
         name: key.split("/").pop() ?? key,
         url: `/api/v1/content/assets/${key}`,
-        type: "image/*",
+        type: "application/octet-stream",
+        key,
       })),
     );
   }, [initial.source_keys]);
@@ -239,28 +243,62 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
   const move = <T,>(list: T[], i: number, d: number) => { const n = [...list]; const j = i + d; if (j < 0 || j >= n.length) return n; [n[i], n[j]] = [n[j], n[i]]; return n; };
   const setQ = (i: number, patch: Partial<Question>) => edit({ questions: topic.questions.map((q, k) => (k === i ? { ...q, ...patch } : q)) });
 
-  // Real Gemini Vision OCR Extraction Pipeline
-  async function handleOcrImageUpload(file: File) {
-    if (!file.type.startsWith("image/") && file.type !== "application/pdf") {
-      setOcrError("Please upload an image file (PNG, JPG, or WebP) or PDF.");
+  // Real Gemini document-understanding extraction pipeline.
+  async function handleOcrImageUpload(files: File | File[]) {
+    const selected = Array.from(files instanceof File ? [files] : files);
+    if (!selected.length) return;
+
+    const allowed = new Set([
+      "image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif",
+      "application/pdf", "text/plain",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      "application/vnd.oasis.opendocument.text",
+    ]);
+    const invalid = selected.find((file) => !allowed.has(file.type) && !/\.(png|jpe?g|webp|gif|pdf|txt|docx|pptx|odt)$/i.test(file.name));
+    if (invalid) {
+      setOcrError(`Unsupported file: ${invalid.name}. Use PNG, JPG, JPEG, WebP, GIF, PDF, TXT, DOCX, PPTX or ODT.`);
       return;
     }
+
     setOcrLoading(true);
     setOcrError(null);
     setMsg(null);
 
-    // Save in sources for teacher record-keeping
-    const nextSource = {
+    const nextSources = selected.map((file) => ({
       name: file.name,
       url: URL.createObjectURL(file),
-      type: file.type,
+      type: file.type || "application/octet-stream",
       file,
-    };
-    setSources((current) => [nextSource, ...current]);
+    }));
+    setSources((current) => {
+      const seen = new Set(current.map((source) => `${source.name}:${source.file?.size ?? 0}`));
+      return [
+        ...current,
+        ...nextSources.filter((source) => {
+          const key = `${source.name}:${source.file?.size ?? 0}`;
+          if (seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        }),
+      ];
+    });
 
     try {
-      const base64 = await fileToBase64(file);
-      const res = await extractNotesFromImage(base64, file.type);
+      const encoded = await Promise.all(selected.map(async (file) => ({
+        name: file.name,
+        mimeType: file.type || "application/octet-stream",
+        fileBase64: await fileToBase64(file),
+      })));
+      setOcrProgress(`0 of ${selected.length} files prepared`);
+      const res = await extractNotesFromFiles(encoded, {
+        generateDiagrams: true,
+        idempotencyKey: `${topic.id}-${selected.map((file) => `${file.name}:${file.size}:${file.lastModified}`).join('|')}`,
+        onProgress: (progress) => {
+          const percent = typeof progress?.percent === "number" ? ` · ${Math.round(progress.percent)}%` : "";
+          setOcrProgress(`${progress?.message || `Processing ${selected.length} file(s)`}${percent}`);
+        },
+      });
       if (res.ok) {
         const fullDoc = {
           ...res.data,
@@ -271,15 +309,14 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
         setDocument(fullDoc);
         setDirty(true);
         setOcrLoading(false);
-        // Seamlessly switch to Note tab for instant WYSIWYG review
         setTab("Note");
       } else {
         setOcrLoading(false);
-        setOcrError(res.message || "Couldn't read the note. Please try a clearer photo.");
+        setOcrError(res.message || "Couldn't read the note. Please try clearer source files.");
       }
     } catch (err: any) {
       setOcrLoading(false);
-      setOcrError(err?.message || "Couldn't read the note. Please try a clearer photo.");
+      setOcrError(err?.message || "Couldn't read the note. Please try clearer source files.");
     }
   }
 
@@ -309,22 +346,20 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
       // 1. Upload new source files to the backend and collect their keys.
       //    Restored sources (no File object) are already persisted and their keys
       //    are carried over from the original save.
-      const existingKeys = initial.source_keys ?? [];
-      const newKeys: string[] = [];
+      const sourceKeys = Array.from(new Set(sources.flatMap((source) => (source.key ? [source.key] : []))));
       for (const source of sources) {
-        if (!source.file) continue; // restored source, already persisted
+        if (!source.file) continue;
         try {
           const asset = await contentApi.uploadAsset(source.file, backendId ?? undefined);
-          newKeys.push(asset.key);
+          if (!sourceKeys.includes(asset.key)) sourceKeys.push(asset.key);
         } catch (assetErr) {
           console.warn("Asset upload failed:", assetErr);
-          // Continue saving the lesson even if one asset fails.
         }
       }
-      const sourceKeys = [...existingKeys, ...newKeys];
+      const finalSourceKeys = [...sourceKeys];
 
       // 2. Build the backend payload with the complete workspace.
-      const payload = topicToPayload(next, subject.id, sourceKeys);
+      const payload = topicToPayload(next, subject.id, finalSourceKeys);
       // Preserve the NoteDocument body from the Zustand store so blocks survive round-trip.
       payload.body = {
         subject: doc.subject || subject.name,
@@ -454,11 +489,8 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
                   e.preventDefault();
                   setIsDragging(false);
                   const droppedFiles = Array.from(e.dataTransfer.files);
-                  const imageFile = droppedFiles.find((f) => f.type.startsWith("image/"));
-                  if (imageFile) {
-                    handleOcrImageUpload(imageFile);
-                  } else if (droppedFiles.length > 0) {
-                    setOcrError("Please drop an image file (PNG, JPG, or WebP).");
+                  if (droppedFiles.length > 0) {
+                    void handleOcrImageUpload(droppedFiles);
                   }
                 }}
                 onClick={() => !ocrLoading && fileInputRef.current?.click()}
@@ -473,12 +505,13 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*,application/pdf"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,.docx,.pptx,.odt"
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      handleOcrImageUpload(file);
+                    const files = Array.from(e.target.files ?? []);
+                    if (files.length) {
+                      void handleOcrImageUpload(files);
                     }
                     e.target.value = "";
                   }}
@@ -486,8 +519,9 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
 
                 {ocrLoading ? (
                   <OcrProcessingScreen
-                    title="Gemini is reading the handwriting..."
-                    description="Analyzing layout, identifying learning objectives and headings, and converting mathematical equations into KaTeX LaTeX..."
+                    title="Gemini is understanding the documents..."
+                    description="Preparing files, analysing layout, reconstructing sections and validating equations and diagrams."
+                    progress={ocrProgress}
                   />
                 ) : (
                   <div className="py-4">
@@ -501,23 +535,13 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
                     </div>
 
                     <h3 className="font-serif text-2xl sm:text-3xl text-[#2A2422] font-medium tracking-tight">
-                      Upload Handwritten Note (Image)
+                      Upload Lesson Source Documents
                     </h3>
                     <p className="font-sans text-sm text-[#6B6B6B] mt-2 max-w-md mx-auto leading-relaxed">
-                      Drag & drop your handwritten lesson photo here, or click to browse. Gemini will convert it directly into structured WYSIWYG blocks.
+                      Drag and drop multiple images or PDFs, or browse for documents. Gemini will reconstruct the sources into structured WYSIWYG blocks.
                     </p>
-
-                    <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#1A4D2E] px-6 py-2.5 font-sans text-xs font-semibold text-white shadow-xs hover:bg-[#153e25] transition-colors">
-                      <svg className="size-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                      </svg>
-                      Choose Photo from Device
-                    </div>
-
                     <p className="mt-3 text-[11px] font-sans text-[#8C827A]">
-                      Supports JPG, PNG, and WebP · KaTeX formulas converted automatically
+                      Supports JPG, PNG, WebP, GIF, PDF, TXT, DOCX, PPTX, and ODT · Multiple files allowed
                     </p>
                   </div>
                 )}
@@ -574,9 +598,20 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
                       </div>
                       <span className="flex gap-2">
                         <button type="button" onClick={() => setPreview(file.url)} className="min-h-9 rounded-full border border-line px-3 text-xs font-medium hover:bg-paper">Preview</button>
-                        {file.file && (
+                        {file.file ? (
                           <button type="button" onClick={() => handleOcrImageUpload(file.file!)} className="min-h-9 rounded-full border border-[#1A4D2E]/30 bg-[#1A4D2E]/10 text-[#1A4D2E] px-3 text-xs font-semibold hover:bg-[#1A4D2E]/20">Re-Extract</button>
-                        )}
+                        ) : file.key ? (
+                          <button type="button" onClick={async () => {
+                            try {
+                              const blob = await contentApi.getAsset(file.key!);
+                              const name = file.name || "lesson-source";
+                              const reextractFile = new File([blob], name, { type: blob.type || "application/octet-stream" });
+                              await handleOcrImageUpload(reextractFile);
+                            } catch (err: any) {
+                              setOcrError(err?.message || "Could not load the saved source for re-extraction.");
+                            }
+                          }} className="min-h-9 rounded-full border border-[#1A4D2E]/30 bg-[#1A4D2E]/10 text-[#1A4D2E] px-3 text-xs font-semibold hover:bg-[#1A4D2E]/20">Re-Extract</button>
+                        ) : null}
                         <button type="button" onClick={() => setSources((current) => current.filter((_, k) => k !== i))} className="min-h-9 rounded-full border border-line px-3 text-xs hover:bg-red-50 text-red-600">Remove</button>
                       </span>
                     </li>
