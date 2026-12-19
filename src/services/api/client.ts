@@ -53,7 +53,7 @@ export class ApiClient {
     this.baseUrl = baseUrl;
   }
 
-  private async request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  private async request<T>(endpoint: string, options: RequestInit = {}, binary = false): Promise<T> {
     const url = `${this.baseUrl}${endpoint.startsWith("/") ? endpoint : `/${endpoint}`}`;
     const token = getAuthToken();
     const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
@@ -82,6 +82,7 @@ export class ApiClient {
       }
 
       if (response.status === 204) return undefined as T;
+      if (binary) return await response.blob() as T;
       const text = await response.text();
       if (!text) return undefined as T;
 
@@ -105,6 +106,10 @@ export class ApiClient {
     } finally {
       window.clearTimeout(timeout);
     }
+  }
+
+  public getBlob(endpoint: string): Promise<Blob> {
+    return this.request<Blob>(endpoint, { headers: { Accept: "*/*" } }, true);
   }
 
   public get<T>(endpoint: string, options?: RequestInit): Promise<T> {

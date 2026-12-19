@@ -185,14 +185,6 @@ export function mapTheory(value: unknown, index = 0): TheoryQuestion {
   };
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
 export function noteDocumentToNotes(body: unknown): NoteBlock[] {
   if (typeof body === "string" && body.trim()) {
     return [{ heading: "Lesson", paragraphs: [body.trim()] }];
@@ -245,10 +237,10 @@ export function noteDocumentToNotes(body: unknown): NoteBlock[] {
       const url = textOf(block.imageUrl) || textOf(block.url) || textOf(block.src);
       const caption = textOf(block.caption) || textOf(block.alt);
       const target = ensure();
-      if (url) {
-        target.diagramSvg = `<img src="${escapeHtml(url)}" alt="${escapeHtml(caption || "Lesson diagram")}" loading="lazy" />`;
-      }
-      if (caption) target.diagramCaption = caption;
+      (target.diagrams ??= []).push({
+        imageUrl: url, assetKey: textOf(block.assetKey) || undefined,
+        caption, alt: textOf(block.alt) || caption,
+      });
       continue;
     }
 
@@ -306,7 +298,7 @@ export function noteDocumentToNotes(body: unknown): NoteBlock[] {
         note.paragraphs.length > 0 ||
         Boolean(note.formula) ||
         Boolean(note.points?.length) ||
-        Boolean(note.diagramSvg),
+        Boolean(note.diagrams?.length || note.diagramSvg),
     );
 
   if (!cleaned.length) {
@@ -324,6 +316,7 @@ export function mapTopic(topic: BackendTopic, subjectId = topic.subject_id): Top
     summary: topic.summary ?? "",
     objectives,
     notes: noteDocumentToNotes(topic.body),
+    body: topic.body,
     questions: (topic.questions ?? []).map((question, index) => mapQuestion(question, index)),
     theory: (topic.theory ?? []).map((question, index) => mapTheory(question, index)),
     status: topic.status === "PUBLISHED" ? "published" : "draft",

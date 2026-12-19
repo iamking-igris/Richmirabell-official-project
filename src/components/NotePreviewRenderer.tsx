@@ -1,3 +1,4 @@
+import { DiagramImage, DiagramEditor } from "@/components/LessonDiagram";
 import React, { useState, useRef, useEffect } from 'react';
 import {
   DndContext,
@@ -546,6 +547,12 @@ function ReadOnlyBlockContent({ block }: { block: NoteBlock }) {
         </div>
       );
 
+    case 'diagram':
+      return <figure className="mb-6">
+        <DiagramImage {...block} />
+        <figcaption className="text-center text-sm"><InlineMathText text={block.caption} /></figcaption>
+      </figure>;
+
     case 'caption':
       return <div className="mb-5 text-center text-sm italic text-[#6B6B6B]"><InlineMathText text={block.text} /></div>;
   }
@@ -808,7 +815,7 @@ function EditableBlockContent({
   block: NoteBlock;
   onUpdate: (updates: Partial<NoteBlock>) => void;
 }) {
-  const [editingDiagramUrl, setEditingDiagramUrl] = useState(false);
+
 
   switch (block.type) {
     case 'objectives':
@@ -908,86 +915,7 @@ function EditableBlockContent({
       return <div className="mb-6"><AutoResizeTextarea value={block.text} onChange={(value) => onUpdate({ text: value })} placeholder="Caption" className="w-full rounded-xl border border-[#E5E0D8] px-3 py-2 text-center italic" /></div>;
 
     case 'diagram':
-      return (
-        <div className="mb-6 border border-[#E5E0D8] bg-[#FDFBF7] rounded-xl overflow-hidden shadow-sm">
-          {/* Diagram image container */}
-          <div className="p-4 flex flex-col items-center justify-center relative group/img">
-            {block.imageUrl ? (
-              <img
-                src={block.imageUrl}
-                alt={block.caption || 'Lesson Diagram'}
-                className="max-h-64 object-contain rounded-md"
-              />
-            ) : (
-              <div className="py-8 text-center text-[#8C827A]">
-                <p className="font-sans text-sm">No image selected</p>
-                <button
-                  type="button"
-                  onClick={() => setEditingDiagramUrl(true)}
-                  className="mt-2 text-xs font-semibold text-[#1A4D2E] underline"
-                >
-                  Enter Image URL
-                </button>
-              </div>
-            )}
-
-            {/* Change URL overlay button on hover */}
-            <div className="absolute top-2 right-2 opacity-0 group-hover/img:opacity-100 transition-opacity">
-              <button
-                type="button"
-                onClick={() => setEditingDiagramUrl(!editingDiagramUrl)}
-                className="text-[11px] font-sans text-[#2A2422] bg-[#FDFBF7] border border-[#E5E0D8] px-2 py-1 rounded-md shadow-2xs hover:border-[#1A4D2E]"
-              >
-                {editingDiagramUrl ? 'Close URL' : 'Change Image'}
-              </button>
-            </div>
-
-            {/* Editable Image URL Drawer */}
-            {editingDiagramUrl && (
-              <div className="mt-3 w-full max-w-md bg-white border border-[#E5E0D8] rounded-xl p-3 shadow-xs space-y-2">
-                <label className="block text-[11px] font-semibold text-[#8C827A] uppercase">
-                  Image URL / Asset Path:
-                </label>
-                <input
-                  type="text"
-                  value={block.imageUrl}
-                  onChange={(e) => onUpdate({ imageUrl: e.target.value })}
-                  placeholder="/media/physics.jpg or https://..."
-                  className="w-full text-xs font-sans text-[#2A2422] border border-[#E5E0D8] rounded-lg px-2.5 py-1.5 outline-none focus:border-[#1A4D2E]"
-                />
-                <div className="flex flex-wrap gap-1 text-[10px] text-[#8C827A]">
-                  <span>Presets:</span>
-                  {[
-                    { l: 'Physics', u: '/media/physics.jpg' },
-                    { l: 'Chemistry', u: '/media/chemistry.jpg' },
-                    { l: 'Biology', u: '/media/biology.jpg' },
-                    { l: 'Math', u: '/media/mathematics.jpg' },
-                  ].map((p) => (
-                    <button
-                      key={p.l}
-                      type="button"
-                      onClick={() => onUpdate({ imageUrl: p.u })}
-                      className="underline text-[#1A4D2E]"
-                    >
-                      {p.l}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Caption with border-t separation */}
-          <div className="border-t border-[#E5E0D8] p-3 text-sm font-sans text-[#6B6B6B]">
-            <input
-              className="w-full bg-transparent outline-none font-sans text-sm text-[#6B6B6B] placeholder:text-[#8C827A]/50"
-              value={block.caption}
-              onChange={(e) => onUpdate({ caption: e.target.value })}
-              placeholder="Add caption..."
-            />
-          </div>
-        </div>
-      );
+      return <DiagramEditor block={block} onUpdate={onUpdate} />;
   }
 }
 

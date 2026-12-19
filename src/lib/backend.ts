@@ -149,7 +149,7 @@ export const contentApi = {
       lesson_id: string | null;
     }>("/content/assets", form);
   },
-  getAsset: (key: string) => apiClient.get<Blob>(`/content/assets/${key}`),
+  getAsset: (key: string) => apiClient.getBlob(`/content/assets/${key.split("/").map(encodeURIComponent).join("/")}`),
   getRevisions: (topicId: string) =>
     apiClient.get<
       {

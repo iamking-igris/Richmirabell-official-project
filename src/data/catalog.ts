@@ -45,6 +45,7 @@ export type NoteBlock = {
   formula?: string;
   points?: string[];
   diagramCaption?: string;
+  diagrams?: Array<{ imageUrl: string; assetKey?: string; caption: string; alt?: string }>;
   diagramSvg?: string;
   definitions?: { term: string; definition: string }[];
   table?: { headers: string[]; rows: string[][]; caption?: string };
