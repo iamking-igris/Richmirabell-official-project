@@ -1,3 +1,4 @@
+import { DiagramImage } from "@/components/LessonDiagram";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { BlockMath } from "react-katex";
 import "katex/dist/katex.min.css";
@@ -203,6 +204,12 @@ function TopicPage() {
                 ))}
                 {block.captions?.map((caption, captionIdx) => (
                   <p key={`${caption.slice(0, 20)}-${captionIdx}`} className="mt-3 text-center text-sm italic text-muted"><InlineMathText text={caption} /></p>
+                ))}
+                {block.diagrams?.map((figure, figureIndex) => (
+                  <figure key={figureIndex} className="my-4">
+                    <DiagramImage {...figure} />
+                    {figure.caption && <figcaption className="mt-2 text-center text-sm"><InlineMathText text={figure.caption} /></figcaption>}
+                  </figure>
                 ))}
                 {block.diagramSvg && (
                   <figure className="mt-5 overflow-hidden rounded-2xl border border-line bg-surface">

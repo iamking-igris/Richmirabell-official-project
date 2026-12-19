@@ -39,8 +39,12 @@ function catalogNotesToDocBlocks(notes: CatalogNoteBlock[], objectives?: string[
     (n.paragraphs || []).forEach((p, pIdx) => {
       blocks.push({ id: `p-${idx}-${pIdx}-${Date.now()}`, type: "paragraph", text: p });
     });
-    if (n.diagramCaption) {
-      blocks.push({ id: `d-${idx}-${Date.now()}`, type: "diagram", imageUrl: "/media/physics.jpg", caption: n.diagramCaption });
+    if (n.diagrams?.length) {
+      n.diagrams.forEach((figure, index) => blocks.push({
+        ...figure, id: `diagram-${idx}-${index}`, type: "diagram",
+      }));
+    } else if (n.diagramCaption) {
+      blocks.push({ id: `d-${idx}-${Date.now()}`, type: "diagram", imageUrl: "", caption: n.diagramCaption });
     }
   });
   return blocks;
@@ -55,7 +59,7 @@ function docBlocksToCatalogNotes(blocks: NoteBlock[]): { notes: CatalogNoteBlock
     if (b.type === "objectives") {
       objectives = b.items.filter((item) => item.trim());
     } else if (b.type === "heading") {
-      if (current && (current.heading?.trim() || current.paragraphs.length > 0 || current.formula || current.diagramCaption)) {
+      if (current && (current.heading?.trim() || current.paragraphs.length > 0 || current.formula || current.diagrams?.length || current.diagramCaption)) {
         result.push(current);
       }
       current = { heading: b.text || "", paragraphs: [] };
@@ -67,10 +71,10 @@ function docBlocksToCatalogNotes(blocks: NoteBlock[]): { notes: CatalogNoteBlock
       current.formula = b.latex;
     } else if (b.type === "diagram") {
       if (!current) current = { heading: "", paragraphs: [] };
-      current.diagramCaption = b.caption;
+      (current.diagrams ??= []).push({ imageUrl: b.imageUrl, assetKey: b.assetKey, alt: b.alt, caption: b.caption });
     }
   }
-  if (current && (current.heading?.trim() || current.paragraphs.length > 0 || current.formula || current.diagramCaption)) {
+  if (current && (current.heading?.trim() || current.paragraphs.length > 0 || current.formula || current.diagrams?.length || current.diagramCaption)) {
     result.push(current);
   }
   return {
@@ -386,6 +390,7 @@ function Form({ subject, initial }: { subject: Subject; initial: Topic }) {
       const permanentId = saved.id;
       setBackendId(permanentId);
       const savedTopic: Topic = {
+        body: payload.body,
         ...next,
         id: permanentId,
         status: saved.status === "PUBLISHED" ? "published" : "draft",
