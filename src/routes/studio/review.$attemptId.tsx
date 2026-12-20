@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import {
   AlertCircle,
   AlertTriangle,
@@ -20,10 +20,14 @@ import { cn } from "@/lib/cn";
 import { InlineMathText } from "@/components/NotePreviewRenderer";
 import { TheoryQuestionView } from "@/components/TheoryQuestionView";
 import { getAttemptUtmeResult } from "@/lib/utme-scoring";
+import { buildReviewSubjects, matchesReviewFilter, normalizeReviewSubject, reviewState, type ReviewFilter } from "@/lib/cbt-review";
 
-export const Route = createFileRoute("/studio/review/$attemptId")({ component: ReviewPage });
-
-type Filter = "all" | "correct" | "incorrect" | "skipped";
+export const Route = createFileRoute("/studio/review/$attemptId")({
+  validateSearch: (search: Record<string, unknown>): { subject?: string } =>
+    typeof search.subject === "string" ? { subject: search.subject } : {},
+  component: ReviewPage,
+});
+const PAGE_SIZE = 10;
 
 type ReviewItem = {
   id: string;
@@ -76,18 +80,7 @@ function normalizeSavedReview(review: SavedReview | null) {
   return { summary, strengths, weaknesses, actionPlan, mistakes, raw: review };
 }
 
-function itemState(item: ReviewItem): "correct" | "incorrect" | "skipped" | "answered" | "unscored" {
-  const status = String(item.status || "").toLowerCase();
-  if (status === "correct" || status === "incorrect" || status === "skipped" || status === "answered" || status === "unscored") {
-    return status as any;
-  }
-  if (item.theory) {
-    return item.written && item.written.trim() ? "answered" : "skipped";
-  }
-  if (item.pick == null || item.pick === "") return "skipped";
-  if (item.answer == null || item.answer === "") return "answered";
-  return item.pick === item.answer || item.correct === true ? "correct" : "incorrect";
-}
+const itemState = reviewState;
 
 function computeCounts(items: ReviewItem[], fallback?: AttemptDetail["counts"]) {
   let correct = 0, incorrect = 0, skipped = 0, answered = 0, objective = 0;
@@ -97,7 +90,7 @@ function computeCounts(items: ReviewItem[], fallback?: AttemptDetail["counts"]) 
     if (state === "correct") { correct++; answered++; }
     else if (state === "incorrect") { incorrect++; answered++; }
     else if (state === "skipped") { skipped++; }
-    else if (state === "answered") { answered++; }
+    else if (state === "answered" || state === "unscored") { answered++; }
   }
   // prefer persisted counts when they look consistent/reliable
   const fc = fallback || {};
@@ -126,56 +119,91 @@ function subjectLabel(value: string | null | undefined) {
 
 function ReviewPage() {
   const { attemptId } = Route.useParams();
+  const { subject: requestedSubject } = Route.useSearch();
+  const navigate = useNavigate({ from: Route.fullPath });
   const [attempt, setAttempt] = useState<AttemptDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<ReviewFilter>("all");
+  const [page, setPage] = useState(0);
   const [savedReview, setSavedReview] = useState<SavedReview | null>(null);
   const [reviewStatus, setReviewStatus] = useState<"idle" | "loading" | "generating" | "saving" | "ready" | "missing" | "failed">("idle");
   const [reviewError, setReviewError] = useState<string | null>(null);
 
+  const loadVersion = useRef(0);
   const load = useCallback(async () => {
+    const version = ++loadVersion.current;
     setLoading(true);
     setError(null);
+    setAttempt(null);
+    setSavedReview(null);
+    setReviewError(null);
+    setReviewStatus("loading");
     try {
       const detail = await assessmentsApi.getAttempt(attemptId);
+      if (version !== loadVersion.current) return;
       setAttempt(detail);
-      const reviewRes = await assessmentsApi.getAttemptReview(attemptId);
-      if (reviewRes.review && reviewRes.review.status === "COMPLETED") {
-        setSavedReview(reviewRes.review);
-        setReviewStatus("ready");
-      } else if (reviewRes.review && reviewRes.review.status === "FAILED") {
-        setSavedReview(reviewRes.review);
-        setReviewStatus("failed");
-        setReviewError(reviewRes.review.error_message || "AI diagnostics could not be completed.");
-      } else {
-        setSavedReview(null);
-        setReviewStatus("missing");
-      }
+      setLoading(false); // Stored corrections must not wait for optional AI diagnostics.
     } catch (err) {
+      if (version !== loadVersion.current) return;
       setError(err instanceof ApiError ? err.message : "Could not load this assessment attempt.");
-    } finally {
       setLoading(false);
+      return;
+    }
+    const reviewRes = await assessmentsApi.getAttemptReview(attemptId).catch(() => null);
+    if (version !== loadVersion.current) return;
+    if (!reviewRes) {
+      setReviewStatus("failed");
+      setReviewError("Existing AI diagnostics could not be loaded. Your answers remain available.");
+    } else if (reviewRes.review && reviewRes.review.status === "COMPLETED") {
+      setSavedReview(reviewRes.review);
+      setReviewStatus("ready");
+    } else if (reviewRes.review && reviewRes.review.status === "FAILED") {
+      setSavedReview(reviewRes.review);
+      setReviewStatus("failed");
+      setReviewError(reviewRes.review.error_message || "AI diagnostics could not be completed.");
+    } else {
+      setReviewStatus("missing");
     }
   }, [attemptId]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { loadVersion.current++; };
+  }, [load]);
 
   const items = useMemo(() => ((attempt?.items || []) as ReviewItem[]), [attempt]);
   const counts = useMemo(() => computeCounts(items, attempt?.counts), [items, attempt]);
   const displayTitle = attempt?.title || attempt?.topic_title_snapshot || attempt?.title_snapshot || "Assessment review";
   const displaySubject = attempt?.subject_label || (attempt?.subject_id ? subjectLabel(attempt.subject_id) : null);
 
-  const filteredItems = useMemo(() => {
-    if (filter === "all") return items;
-    return items.filter((item) => {
-      const state = itemState(item);
-      if (filter === "correct") return state === "correct";
-      if (filter === "incorrect") return state === "incorrect";
-      if (filter === "skipped") return state === "skipped" || (item.theory && state !== "answered");
-      return true;
-    });
-  }, [items, filter]);
+  const isCbt = !!attempt?.subject_scores || attempt?.kind === "jamb" || attempt?.kind === "weekly_jamb";
+  const groups = useMemo(() => buildReviewSubjects(items, attempt?.subject_id), [items, attempt?.subject_id]);
+  const wanted = requestedSubject === "all" ? "all" : requestedSubject ? normalizeReviewSubject(requestedSubject) : null;
+  const selected = wanted === "all" ? "all" : groups.find(group => group.id === wanted)?.id ?? (isCbt ? groups[0]?.id : "all") ?? "all";
+  const selectedGroup = groups.find(group => group.id === selected);
+  const scopedEntries = useMemo(() =>
+    selectedGroup ? selectedGroup.questions : groups.flatMap(group => group.questions).sort((a, b) => a.originalNumber - b.originalNumber),
+    [groups, selectedGroup]);
+  const scopedCounts = useMemo(() => {
+    const result = { all: scopedEntries.length, correct: 0, incorrect: 0, skipped: 0, unmarked: 0 };
+    for (const entry of scopedEntries) {
+      if (entry.state === "answered" || entry.state === "unscored") result.unmarked++;
+      else result[entry.state]++;
+    }
+    return result;
+  }, [scopedEntries]);
+  const filteredItems = useMemo(() => scopedEntries.filter(entry => matchesReviewFilter(entry.state, filter)), [scopedEntries, filter]);
+  const pageCount = Math.max(1, Math.ceil(filteredItems.length / PAGE_SIZE));
+  const visiblePage = Math.min(page, pageCount - 1);
+  const pageItems = filteredItems.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE);
+
+  useEffect(() => { setPage(0); setFilter("all"); }, [selected, attemptId]);
+  function chooseSubject(subject: string) {
+    setPage(0);
+    setFilter("all");
+    void navigate({ search: prev => ({ ...prev, subject }), replace: true });
+  }
 
   const normalizedReview = useMemo(() => normalizeSavedReview(savedReview), [savedReview]);
 
@@ -267,11 +295,11 @@ function ReviewPage() {
 
   useEffect(() => {
     if (!attempt || loading) return;
-    if (reviewStatus === "missing" && items.length > 0) {
+    if (!isCbt && reviewStatus === "missing" && items.length > 0) {
       // Generate once for attempts with no saved completed review; persisted result prevents regeneration on refresh.
       void generateAndSaveReview(false);
     }
-  }, [attempt, loading, reviewStatus, items.length, generateAndSaveReview]);
+  }, [attempt, loading, reviewStatus, items.length, generateAndSaveReview, isCbt]);
 
   if (loading) {
     return (
@@ -295,15 +323,17 @@ function ReviewPage() {
     );
   }
 
-  const kindLabel = attempt.kind === "jamb" ? "JAMB CBT Exam" : attempt.kind === "waec" ? "WAEC Examination" : "Topic Quiz Assessment";
+  const kindLabel = isCbt ? "JAMB CBT Exam" : attempt.kind === "waec" ? "WAEC Examination" : "Topic Quiz Assessment";
   const accuracy = counts.objectiveTotal > 0 ? ((counts.correct / counts.objectiveTotal) * 100) : (attempt.total > 0 ? (attempt.score / attempt.total) * 100 : 0);
 
   return (
     <div className="mx-auto max-w-3xl lg:max-w-5xl xl:max-w-6xl pb-16 space-y-6 transition-all duration-300">
       <div className="flex items-center justify-between">
-        <Link to="/studio/progress" className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A4D2E] hover:underline">
+        {isCbt ? <Link to="/studio/performance/$attemptId" params={{ attemptId }} className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A4D2E] hover:underline">
+          <ArrowLeft className="size-4" /><span>Back to performance</span>
+        </Link> : <Link to="/studio/progress" className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1A4D2E] hover:underline">
           <ArrowLeft className="size-4" /><span>Back to Progress</span>
-        </Link>
+        </Link>}
         <span className="text-xs text-muted font-sans">
           {new Date(attempt.created_at).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit" })}
         </span>
@@ -315,7 +345,7 @@ function ReviewPage() {
           {displaySubject && <span className="text-xs font-medium text-muted">· {displaySubject}</span>}
         </div>
         <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl text-[#2A2422]">{displayTitle}</h1>
-        <p className="text-xs sm:text-sm text-muted font-sans">Diagnostic attempt review. Original score and student responses are preserved.</p>
+        <p className="text-xs sm:text-sm text-muted font-sans">Review the submitted questions, compare your answers and learn from corrections. Your original score is unchanged.</p>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 lg:gap-4">
@@ -341,6 +371,155 @@ function ReviewPage() {
         </div>
       </div>
 
+      <section id="answer-review" className="space-y-4 scroll-mt-20">
+        <div>
+          <h2 className="font-serif text-2xl font-bold text-ink">Review answers</h2>
+          <p className="mt-1 text-xs text-muted">{isCbt ? "Choose a subject, then review the saved questions and corrections." : "Review your submitted responses and saved corrections."}</p>
+        </div>
+        {isCbt && groups.length > 0 && (
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5" aria-label="Choose subject">
+            {groups.map(group => (
+              <button key={group.id} type="button" aria-pressed={selected === group.id} onClick={() => chooseSubject(group.id)}
+                className={cn("min-w-0 rounded-2xl border p-3 text-left transition-colors", selected === group.id ? "border-[#1A4D2E] bg-[#1A4D2E] text-white" : "border-line bg-surface text-ink hover:bg-paper")}>
+                <span className="block text-sm font-bold break-words">{group.label}</span>
+                <span className="mt-1 block text-xs">{group.counts.correct}/{group.counts.all} correct · {group.counts.incorrect} wrong</span>
+              </button>
+            ))}
+            <button type="button" aria-pressed={selected === "all"} onClick={() => chooseSubject("all")}
+              className={cn("rounded-2xl border p-3 text-left", selected === "all" ? "border-[#1A4D2E] bg-[#1A4D2E] text-white" : "border-line bg-surface text-ink hover:bg-paper")}>
+              <span className="block text-sm font-bold">All subjects</span><span className="mt-1 block text-xs">{items.length} questions</span>
+            </button>
+          </div>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-3">
+          <h3 className="font-serif text-lg font-bold text-ink">{selectedGroup?.label || "All questions"} · {scopedCounts.all} questions</h3>
+          <div className="flex items-center gap-1.5 flex-wrap" aria-label="Filter questions">
+            {([
+              { key: "all", label: `All (${scopedCounts.all})` },
+              { key: "correct", label: `Correct (${scopedCounts.correct})` },
+              { key: "incorrect", label: `Incorrect (${scopedCounts.incorrect})` },
+              { key: "skipped", label: `Skipped (${scopedCounts.skipped})` },
+              ...(scopedCounts.unmarked ? [{ key: "unmarked" as const, label: `Unmarked (${scopedCounts.unmarked})` }] : []),
+            ] as const).map(f => (
+              <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => { setFilter(f.key); setPage(0); }} className={cn("min-h-10 px-3 py-1.5 rounded-full text-xs font-semibold transition-all", filter === f.key ? "bg-[#1A4D2E] text-white" : "bg-surface border border-line text-muted hover:text-ink")}>{f.label}</button>
+            ))}
+          </div>
+        </div>
+        {filteredItems.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
+            <span>Showing {visiblePage * PAGE_SIZE + 1}–{Math.min((visiblePage + 1) * PAGE_SIZE, filteredItems.length)} of {filteredItems.length}</span>
+            <div className="flex gap-2">
+              <button type="button" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)} className="min-h-10 rounded-xl border border-line px-3 font-semibold disabled:opacity-40">Previous</button>
+              <button type="button" disabled={visiblePage === pageCount - 1} onClick={() => setPage(visiblePage + 1)} className="min-h-10 rounded-xl border border-line px-3 font-semibold disabled:opacity-40">Next</button>
+            </div>
+          </div>
+        )}
+        {items.length === 0 ? (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900 space-y-1">
+            <p className="font-semibold flex items-center gap-2"><AlertCircle className="size-4" />No question-level records are available for this attempt.</p>
+            <p className="text-xs text-amber-800">The score is preserved, but the original question-and-answer snapshot could not be reconstructed from stored data.</p>
+          </div>
+        ) : filteredItems.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-line bg-paper/50 p-8 text-center text-xs text-muted">No questions match the "{filter}" filter.</div>
+        ) : (
+          <ul className="space-y-4">
+            {pageItems.map(({ item, number, originalNumber, state }) => {
+              const qNum = selected === "all" ? originalNumber : number;
+              const diagnostic = mistakeByQuestion.get(item.id);
+
+              if (item.theory) {
+                return (
+                  <li key={`${originalNumber}-${item.id}`} className="rounded-3xl border border-line bg-surface p-5 shadow-xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+                      <div className="flex items-center gap-2">
+                        <span className="size-6 rounded-full bg-[#1A4D2E] text-white text-xs font-bold flex items-center justify-center">{qNum}</span>
+                        <span className="font-serif font-bold text-sm text-[#2A2422]">Theory Question {qNum}</span>
+                        <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-semibold border", state === "skipped" ? "bg-gray-100 text-gray-700 border-gray-300" : "bg-purple-100 text-purple-800 border-purple-200")}>{state === "skipped" ? "Skipped" : "Answered"}</span>
+                      </div>
+                    </div>
+                    <TheoryQuestionView question={item as any} index={qNum - 1} showAnswers={true} />
+                    <div className="rounded-2xl border border-line bg-paper/60 p-3.5 space-y-1">
+                      <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Your submitted response</span>
+                      <p className="text-xs text-ink whitespace-pre-wrap font-sans">{item.written?.trim() || "No response written."}</p>
+                    </div>
+                    {item.modelAnswer && (
+                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-1">
+                        <span className="text-[10px] font-semibold text-emerald-800 uppercase tracking-wider">Model answer</span>
+                        <p className="text-xs text-emerald-950 whitespace-pre-wrap font-sans">{item.modelAnswer}</p>
+                      </div>
+                    )}
+                    {item.markingGuide && (
+                      <div className="rounded-2xl border border-line bg-white p-3.5 space-y-1">
+                        <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Marking guide</span>
+                        <p className="text-xs text-ink whitespace-pre-wrap font-sans">{item.markingGuide}</p>
+                      </div>
+                    )}
+                    {diagnostic && (
+                      <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900"><span className="font-bold">AI feedback: </span>{diagnostic}</div>
+                    )}
+                  </li>
+                );
+              }
+
+              const isCorrect = state === "correct";
+              const isSkipped = state === "skipped";
+              const isUnmarked = state === "answered" || state === "unscored";
+              const options = item.options || [];
+              return (
+                <li key={`${originalNumber}-${item.id}`} className={cn("rounded-3xl border p-5 shadow-xs space-y-3.5", isCorrect ? "border-emerald-200 bg-white" : isSkipped || isUnmarked ? "border-line bg-paper/40" : "border-rose-200 bg-white")}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="size-6 rounded-full bg-[#1A4D2E] text-white text-xs font-bold flex items-center justify-center">{qNum}</span>
+                      <span className="font-serif font-bold text-sm text-[#2A2422]">Question {qNum}</span>
+                      <span className={cn("px-2.5 py-0.5 rounded-full text-[10px] font-semibold border flex items-center gap-1", isCorrect ? "bg-emerald-100 text-emerald-800 border-emerald-300" : isSkipped || isUnmarked ? "bg-gray-100 text-gray-700 border-gray-300" : "bg-rose-100 text-rose-800 border-rose-300")}>
+                        {isCorrect ? <><Check className="size-3" /> Correct</> : isSkipped ? "Skipped" : isUnmarked ? "Unmarked" : <><X className="size-3" /> Incorrect</>}
+                      </span>
+                    </div>
+                    <span className="text-xs text-muted font-sans">Your choice: <strong>{item.pick || "None"}</strong> · Correct: <strong>{item.answer || "Not available"}</strong></span>
+                  </div>
+                  <div className="text-sm font-medium text-ink leading-relaxed"><InlineMathText text={item.prompt || "(Question text unavailable)"} /></div>
+                  {options.length > 0 && (
+                    <div className="grid sm:grid-cols-2 gap-2 pt-1">
+                      {options.map((opt) => {
+                        const isPick = item.pick === opt.key;
+                        const isAns = item.answer === opt.key;
+                        return (
+                          <div key={opt.key} className={cn("flex items-start gap-2.5 rounded-2xl border p-2.5 text-xs", isAns ? "border-emerald-300 bg-emerald-50 text-emerald-950" : isPick && !isUnmarked ? "border-rose-300 bg-rose-50 text-rose-950" : "border-line bg-surface text-ink")}>
+                            <span className={cn("size-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5", isAns ? "bg-emerald-600 text-white" : isPick && !isUnmarked ? "bg-rose-600 text-white" : "bg-line text-muted")}>{opt.key}</span>
+                            <div className="leading-snug">
+                              <InlineMathText text={opt.text} />
+                              {isAns && <span className="block text-[10px] text-emerald-700 font-semibold mt-0.5">Correct answer</span>}
+                              {isPick && <span className={cn("block text-[10px] font-semibold mt-0.5", isAns ? "text-emerald-700" : isUnmarked ? "text-muted" : "text-rose-700")}>Your choice</span>}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!item.answer && <p className="text-xs text-muted">The stored answer key is unavailable for this question.</p>}
+                  {item.explain ? (
+                    <div className="rounded-2xl border border-line bg-paper/70 p-3.5 space-y-1">
+                      <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Explanation / working</span>
+                      <div className="text-xs text-ink leading-relaxed font-sans"><InlineMathText text={item.explain} /></div>
+                    </div>
+                  ) : <p className="text-xs text-muted">No explanation was saved for this question.</p>}
+                  {!isCorrect && diagnostic && (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs text-amber-950"><span className="font-bold">AI mistake diagnosis: </span>{diagnostic}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {pageCount > 1 && (
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" disabled={visiblePage === 0} onClick={() => { setPage(visiblePage - 1); document.getElementById("answer-review")?.scrollIntoView({ block: "start" }); }} className="min-h-11 rounded-xl border border-line bg-surface px-4 text-xs font-semibold disabled:opacity-40">Previous questions</button>
+            <span className="text-xs text-muted">{visiblePage + 1} / {pageCount}</span>
+            <button type="button" disabled={visiblePage === pageCount - 1} onClick={() => { setPage(visiblePage + 1); document.getElementById("answer-review")?.scrollIntoView({ block: "start" }); }} className="min-h-11 rounded-xl border border-line bg-surface px-4 text-xs font-semibold disabled:opacity-40">Next questions</button>
+          </div>
+        )}
+      </section>
+
       <section className="rounded-3xl border border-gray-100 bg-[#FCFAF7] p-6 lg:p-8 shadow-md space-y-5">
         <div className="flex items-center justify-between flex-wrap gap-2">
           <div className="flex items-center gap-2.5">
@@ -353,7 +532,7 @@ function ReviewPage() {
         {(reviewStatus === "generating" || reviewStatus === "saving" || reviewStatus === "loading") && (
           <div className="py-6 text-center space-y-3">
             <Loader2 className="mx-auto size-7 animate-spin text-[#1A4D2E]" />
-            <p className="text-xs text-muted font-sans">{reviewStatus === "saving" ? "Saving diagnostic review…" : "Analyzing your actual answers and saving diagnostics…"}</p>
+            <p className="text-xs text-muted font-sans">{reviewStatus === "loading" ? "Loading saved diagnostics…" : reviewStatus === "saving" ? "Saving diagnostic review…" : "Analyzing your actual answers and saving diagnostics…"}</p>
           </div>
         )}
 
@@ -369,6 +548,13 @@ function ReviewPage() {
             <button type="button" onClick={() => void generateAndSaveReview(true)} className="inline-flex min-h-10 items-center gap-2 rounded-full bg-[#1A4D2E] px-4 text-sm font-semibold text-white">
               <RefreshCw className="size-4" /> Retry AI diagnostics
             </button>
+          </div>
+        )}
+
+        {isCbt && reviewStatus === "missing" && items.length > 0 && (
+          <div className="space-y-2">
+            <p className="text-sm text-muted">Optional AI feedback uses Gemini quota. The saved answer explanations above are available without it.</p>
+            <button type="button" onClick={() => void generateAndSaveReview(false)} className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#1A4D2E] px-4 text-sm font-semibold text-white"><Sparkles className="size-4" /> Generate AI diagnostics</button>
           </div>
         )}
 
@@ -413,123 +599,6 @@ function ReviewPage() {
               <p className="text-[11px] text-muted">Saved review · version {savedReview.version} · {savedReview.updated_at || savedReview.created_at ? new Date(savedReview.updated_at || savedReview.created_at).toLocaleString() : ""}</p>
             )}
           </div>
-        )}
-      </section>
-
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-2">
-          <div>
-            <h2 className="font-serif text-2xl font-bold text-ink">Question-by-Question Review</h2>
-            <p className="text-xs text-muted font-sans">Original attempt questions, your responses, correct answers, explanations, and diagnostics.</p>
-          </div>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            {([
-              { key: "all", label: `All (${counts.totalQuestions})` },
-              { key: "correct", label: `Correct (${counts.correct})` },
-              { key: "incorrect", label: `Incorrect (${counts.incorrect})` },
-              { key: "skipped", label: `Skipped (${counts.skipped})` },
-            ] as const).map((f) => (
-              <button key={f.key} type="button" onClick={() => setFilter(f.key)} className={cn("px-3 py-1.5 rounded-full text-xs font-semibold transition-all", filter === f.key ? "bg-[#1A4D2E] text-white shadow-2xs" : "bg-surface border border-line text-muted hover:text-ink")}>{f.label}</button>
-            ))}
-          </div>
-        </div>
-
-        {items.length === 0 ? (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-sm text-amber-900 space-y-1">
-            <p className="font-semibold flex items-center gap-2"><AlertCircle className="size-4" />No question-level records are available for this attempt.</p>
-            <p className="text-xs text-amber-800">The score is preserved, but the original question-and-answer snapshot could not be reconstructed from stored data.</p>
-          </div>
-        ) : filteredItems.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-line bg-paper/50 p-8 text-center text-xs text-muted">No questions match the "{filter}" filter.</div>
-        ) : (
-          <ul className="space-y-4">
-            {filteredItems.map((item, i) => {
-              const originalIndex = items.findIndex((it) => it.id === item.id);
-              const qNum = originalIndex >= 0 ? originalIndex + 1 : i + 1;
-              const state = itemState(item);
-              const diagnostic = mistakeByQuestion.get(item.id);
-
-              if (item.theory) {
-                return (
-                  <li key={item.id} className="rounded-3xl border border-line bg-surface p-5 shadow-xs space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-                      <div className="flex items-center gap-2">
-                        <span className="size-6 rounded-full bg-[#1A4D2E] text-white text-xs font-bold flex items-center justify-center">{qNum}</span>
-                        <span className="font-serif font-bold text-sm text-[#2A2422]">Theory Question {qNum}</span>
-                        <span className={cn("px-2 py-0.5 rounded-full text-[10px] font-semibold border", state === "skipped" ? "bg-gray-100 text-gray-700 border-gray-300" : "bg-purple-100 text-purple-800 border-purple-200")}>{state === "skipped" ? "Skipped" : "Answered"}</span>
-                      </div>
-                    </div>
-                    <TheoryQuestionView question={item as any} index={qNum - 1} showAnswers={true} />
-                    <div className="rounded-2xl border border-line bg-paper/60 p-3.5 space-y-1">
-                      <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Your submitted response</span>
-                      <p className="text-xs text-ink whitespace-pre-wrap font-sans">{item.written?.trim() || "No response written."}</p>
-                    </div>
-                    {item.modelAnswer && (
-                      <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-3.5 space-y-1">
-                        <span className="text-[10px] font-semibold text-emerald-800 uppercase tracking-wider">Model answer</span>
-                        <p className="text-xs text-emerald-950 whitespace-pre-wrap font-sans">{item.modelAnswer}</p>
-                      </div>
-                    )}
-                    {item.markingGuide && (
-                      <div className="rounded-2xl border border-line bg-white p-3.5 space-y-1">
-                        <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Marking guide</span>
-                        <p className="text-xs text-ink whitespace-pre-wrap font-sans">{item.markingGuide}</p>
-                      </div>
-                    )}
-                    {diagnostic && (
-                      <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-3 text-xs text-amber-900"><span className="font-bold">AI feedback: </span>{diagnostic}</div>
-                    )}
-                  </li>
-                );
-              }
-
-              const isCorrect = state === "correct";
-              const isSkipped = state === "skipped";
-              const options = item.options || [];
-              return (
-                <li key={item.id} className={cn("rounded-3xl border p-5 shadow-xs space-y-3.5", isCorrect ? "border-emerald-200 bg-white" : isSkipped ? "border-line bg-paper/40" : "border-rose-200 bg-white")}>
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line pb-2.5">
-                    <div className="flex items-center gap-2">
-                      <span className="size-6 rounded-full bg-[#1A4D2E] text-white text-xs font-bold flex items-center justify-center">{qNum}</span>
-                      <span className="font-serif font-bold text-sm text-[#2A2422]">Question {qNum}</span>
-                      <span className={cn("px-2.5 py-0.5 rounded-full text-[10px] font-semibold border flex items-center gap-1", isCorrect ? "bg-emerald-100 text-emerald-800 border-emerald-300" : isSkipped ? "bg-gray-100 text-gray-700 border-gray-300" : "bg-rose-100 text-rose-800 border-rose-300")}>
-                        {isCorrect ? <><Check className="size-3" /> Correct</> : isSkipped ? "Skipped" : <><X className="size-3" /> Incorrect</>}
-                      </span>
-                    </div>
-                    <span className="text-xs text-muted font-sans">Your choice: <strong>{item.pick || "None"}</strong> · Correct: <strong>{item.answer || "N/A"}</strong></span>
-                  </div>
-                  <div className="text-sm font-medium text-ink leading-relaxed"><InlineMathText text={item.prompt || "(Question text unavailable)"} /></div>
-                  {options.length > 0 && (
-                    <div className="grid sm:grid-cols-2 gap-2 pt-1">
-                      {options.map((opt) => {
-                        const isPick = item.pick === opt.key;
-                        const isAns = item.answer === opt.key;
-                        return (
-                          <div key={opt.key} className={cn("flex items-start gap-2.5 rounded-2xl border p-2.5 text-xs", isAns ? "border-emerald-300 bg-emerald-50 text-emerald-950" : isPick ? "border-rose-300 bg-rose-50 text-rose-950" : "border-line bg-surface text-ink")}>
-                            <span className={cn("size-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5", isAns ? "bg-emerald-600 text-white" : isPick ? "bg-rose-600 text-white" : "bg-line text-muted")}>{opt.key}</span>
-                            <div className="leading-snug">
-                              <InlineMathText text={opt.text} />
-                              {isAns && <span className="block text-[10px] text-emerald-700 font-semibold mt-0.5">Correct answer</span>}
-                              {!isAns && isPick && <span className="block text-[10px] text-rose-700 font-semibold mt-0.5">Your choice</span>}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                  {item.explain && (
-                    <div className="rounded-2xl border border-line bg-paper/70 p-3.5 space-y-1">
-                      <span className="text-[10px] font-semibold text-muted uppercase tracking-wider">Explanation / working</span>
-                      <div className="text-xs text-ink leading-relaxed font-sans"><InlineMathText text={item.explain} /></div>
-                    </div>
-                  )}
-                  {!isCorrect && diagnostic && (
-                    <div className="rounded-2xl border border-amber-300 bg-amber-50/70 p-3.5 text-xs text-amber-950"><span className="font-bold">AI mistake diagnosis: </span>{diagnostic}</div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
         )}
       </section>
 

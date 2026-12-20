@@ -108,8 +108,7 @@ function PerformancePage() {
           {data?.title || "Your examination performance"}
         </h1>
         <p className="max-w-2xl text-sm leading-relaxed text-stone-600">
-          Topic-level accuracy calculated by the backend from your submitted answers — no
-          question-by-question answer key, no AI-generated explanations.
+          Topic-level accuracy from your submitted answers. Select a subject to review its questions, correct answers and saved explanations.
         </p>
       </header>
 
@@ -152,6 +151,10 @@ function PerformancePage() {
 
       {!loading && data && (
         <>
+          <Link to="/studio/review/$attemptId" params={{ attemptId }} search={{}}
+            className="inline-flex min-h-11 items-center gap-2 rounded-full bg-[#1A4D2E] px-5 text-sm font-bold text-white hover:bg-[#153e25]">
+            <BookOpen className="size-4" /> Review answers
+          </Link>
           {/* Totals */}
           <section className="grid gap-3 sm:grid-cols-4">
             <div className="rounded-2xl border border-stone-200 bg-white p-4 text-center shadow-2xs">
@@ -271,7 +274,7 @@ function PerformancePage() {
 
             <div className="space-y-4">
               {data.sections.map((section) => (
-                <SubjectCard key={section.subject} section={section} />
+                <SubjectCard key={section.subject} section={section} attemptId={attemptId} />
               ))}
             </div>
           </section>
@@ -303,7 +306,7 @@ function PerformancePage() {
   );
 }
 
-function SubjectCard({ section }: { section: CbtSubjectPerformance }) {
+function SubjectCard({ section, attemptId }: { section: CbtSubjectPerformance; attemptId: string }) {
   const [expanded, setExpanded] = useState(true);
 
   return (
@@ -330,6 +333,12 @@ function SubjectCard({ section }: { section: CbtSubjectPerformance }) {
         </div>
       </button>
 
+      <div className="border-t border-stone-100 px-5 py-3">
+        <Link to="/studio/review/$attemptId" params={{ attemptId }} search={{ subject: section.subject }}
+          className="inline-flex min-h-10 items-center gap-2 rounded-full border border-[#1A4D2E] px-4 text-xs font-bold text-[#1A4D2E] hover:bg-[#1A4D2E]/5">
+          <BookOpen className="size-4" /> Review {section.label || subjectLabel(section.subject)} answers
+        </Link>
+      </div>
       {expanded && (
         <div className="divide-y divide-stone-100">
           {section.topics.map((topic) => {
