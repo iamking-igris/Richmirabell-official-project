@@ -775,7 +775,13 @@ function CbtPage() {
                       )}
                     </div>
 
-                    <div className="flex shrink-0 gap-2">
+                    <div className="flex flex-wrap gap-2">
+                      {submitted && (
+                        <Link to="/studio/review/$attemptId" params={{ attemptId: item.id }} search={{}}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#1A4D2E] bg-white px-4 py-2.5 text-xs font-bold text-[#1A4D2E] hover:bg-[#1A4D2E]/5">
+                          <CheckCircle2 className="size-3.5" /> Review answers
+                        </Link>
+                      )}
                       {submitted && (
                         <Link
                           to="/studio/performance/$attemptId"

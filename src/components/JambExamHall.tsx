@@ -482,7 +482,7 @@ export function JambExamHall({
           {subjectEntries.length > 0 && (
             <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white text-left text-xs shadow-2xs">
               <div className="border-b border-stone-200 bg-stone-50 p-3 text-[10px] font-bold uppercase tracking-wider text-stone-800">
-                Per-subject score
+                Per-subject score · select a subject to review answers
               </div>
               <table className="w-full text-left">
                 <thead className="border-b border-stone-100 bg-stone-50/50 text-[10px] font-bold uppercase text-stone-500">
@@ -496,7 +496,12 @@ export function JambExamHall({
                 <tbody className="divide-y divide-stone-100">
                   {subjectEntries.map(([subject, scoreRow]) => (
                     <tr key={subject}>
-                      <td className="px-4 py-2.5 font-bold text-stone-900">{subjectLabel(subject)}</td>
+                      <td className="px-3 py-2.5 font-bold text-stone-900">
+                        <Link to="/studio/review/$attemptId" params={{ attemptId: examId }} search={{ subject }}
+                          className="text-[#1A4D2E] underline decoration-[#1A4D2E]/40 underline-offset-2 hover:decoration-current">
+                          {subjectLabel(subject)}
+                        </Link>
+                      </td>
                       <td className="px-4 py-2.5 text-right font-mono text-stone-800">
                         {scoreRow.score}
                       </td>
@@ -522,6 +527,10 @@ export function JambExamHall({
           )}
 
           <div className="flex flex-wrap justify-center gap-3 pt-2">
+            <Link to="/studio/review/$attemptId" params={{ attemptId: examId }} search={{}}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-full bg-[#1A4D2E] px-6 text-xs font-bold text-white hover:bg-[#153e25]">
+              <CheckCircle2 className="size-4" /> Review answers
+            </Link>
             <Link
               to="/studio/performance/$attemptId"
               params={{ attemptId: examId }}
