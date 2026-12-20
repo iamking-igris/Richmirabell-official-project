@@ -8,8 +8,22 @@
       "handle": "filesystem"
     },
     {
-      "src": "^/(?!api(?:/|$)).*$",
+      "src": "^/$",
       "dest": "/index.html"
+    },
+    {
+      "src": "^/(login|create-account|forgot-password|signup|start|onboarding|dashboard)/?$",
+      "dest": "/__seo/$1.html",
+      "headers": {
+        "X-Robots-Tag": "noindex, nofollow"
+      }
+    },
+    {
+      "src": "^/(?!api(?:/|$)).*$",
+      "dest": "/__seo/app.html",
+      "headers": {
+        "X-Robots-Tag": "noindex, nofollow"
+      }
     }
   ]
 }
