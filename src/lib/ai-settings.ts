@@ -3,7 +3,7 @@ import type { AiOcrSettings } from "@/types/ai-settings";
 const STORAGE_KEY = "richmirabel-ai-ocr-settings";
 
 const DEFAULTS: AiOcrSettings = {
-  model: "gemini-2.5-flash",
+  model: "gemini-3.5-flash-lite",
   temperatureOcr: 0.0,
   temperatureReview: 0.2,
   temperatureTheory: 0.1,
@@ -23,7 +23,16 @@ function loadFromStorage(): AiOcrSettings | null {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<AiOcrSettings>;
-    return { ...DEFAULTS, ...parsed };
+    const settings = { ...DEFAULTS, ...parsed };
+    const legacy: Record<string, string> = {
+      "gemini-2.5-flash": "gemini-3.5-flash-lite",
+      "gemini-2.5-pro": "gemini-3.8-flash",
+      "gemini-2.0-flash": "gemini-3.5-flash-lite",
+      "gemini-1.5-flash": "gemini-3.5-flash-lite",
+      "gemini-1.5-pro": "gemini-3.8-flash",
+    };
+    settings.model = legacy[settings.model] ?? settings.model;
+    return settings;
   } catch {
     return null;
   }
@@ -69,3 +78,4 @@ export class AiOcrSettingsService {
 }
 
 export const aiOcrSettings = new AiOcrSettingsService();
+
