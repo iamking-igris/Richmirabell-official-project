@@ -14,7 +14,7 @@ function AccountPage() {
   const email = profile?.email ?? user?.email ?? "";
   const emailVerified = user?.email_verified ?? false;
 
-  const trialLabel = access ? (access.has_access ? "Active access" : access.on_trial ? "Free trial active" : "No active access") : "Checking…";
+  const trialLabel = access ? (access.subscription ? "Active subscription" : access.on_trial ? "Free trial active" : "No active access") : "Checking…";
 
   return (
     <div className="mx-auto max-w-2xl font-sans">
@@ -52,9 +52,9 @@ function AccountPage() {
         <li>
           <Link to="/studio/plan" className="flex min-h-14 items-center justify-between px-4 py-3 hover:bg-paper/50 transition-colors">
             <span>
-              <span className="block font-medium">Access</span>
+              <span className="block font-medium">Subscription &amp; Billing</span>
               <span className="text-sm text-muted">
-                Trial: ₦0 for 2 days · Monthly access: ₦4,500 for 30 days · Renewals extend expiry.
+                Manage your plan, renew access and view payment history.
               </span>
             </span>
             <span className="text-sm font-semibold text-primary">Open →</span>
@@ -107,3 +107,4 @@ function AccountPage() {
     </div>
   );
 }
+
