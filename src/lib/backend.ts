@@ -1012,6 +1012,11 @@ export interface Transaction {
   plan_id: string | null;
   plan_name: string | null;
   created_at: string;
+  paid_at?: string | null;
+  payment_mode?: "test" | "live" | null;
+  gateway_status?: string | null;
+  access_starts_at?: string | null;
+  access_ends_at?: string | null;
   student_id: string;
   student_name: string | null;
   student_email: string | null;
@@ -1260,3 +1265,4 @@ export const adminApi = {
   updatePlatformSetting: (key: string, value: Record<string, unknown>) =>
     apiClient.put<PlatformSettingUpdate>(`/admin/settings/${key}`, { value }),
 };
+
