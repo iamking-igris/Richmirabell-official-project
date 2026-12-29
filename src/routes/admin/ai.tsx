@@ -80,11 +80,11 @@ export function AiPage() {
     return () => { alive.current = false; window.clearInterval(timer); };
   }, [refresh]);
 
-  async function testConnection() {
+  async function testConnection(vision = false) {
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await aiRequest<{ message: string }>("/ai/admin/test", { method: "POST", timeoutMs: 40000 });
+      const result = await aiRequest<{ message: string }>(`/ai/admin/test?vision=${vision}`, { method: "POST", timeoutMs: 40000 });
       if (alive.current) setTestResult({ ok: true, message: result.message });
     } catch (err) {
       if (alive.current) setTestResult({ ok: false, message: err instanceof Error ? err.message : "Connection test failed." });
@@ -144,7 +144,8 @@ export function AiPage() {
         </div>
         <div className="flex flex-wrap gap-2">
           <button className={button} onClick={() => void refresh()} disabled={loading}>{loading ? "Refreshing…" : "Refresh"}</button>
-          <button className={button} onClick={() => void testConnection()} disabled={testing || !data?.configuration.configured}>{testing ? "Testing…" : "Test Gemini"}</button>
+          <button className={button} onClick={() => void testConnection()} disabled={testing || !data?.configuration.configured}>{testing ? "Testing…" : "Test Gemini text"}</button>
+          <button className={button} onClick={() => void testConnection(true)} disabled={testing || !data?.configuration.configured}>Test Gemini vision</button>
           <a className={button} href="/admin/settings">AI settings</a>
         </div>
       </header>
@@ -159,7 +160,7 @@ export function AiPage() {
             <div><p className="text-xs text-muted">Diagram image model</p><p className="mt-1 break-all font-medium">{data.imageModel}</p></div>
             <div><p className="text-xs text-muted">Text model's last response</p><p className="mt-1 font-medium">{primary ? outcome(primary.lastSuccess, primary.lastStatus) : "No recent requests"}</p>{primary && <p className="text-xs text-muted">{date(primary.lastAt)}</p>}</div>
           </div>
-          <p className="mt-4 text-xs text-muted">A connection test uses one real Gemini request. Routine refreshes do not.</p>
+          <p className="mt-4 text-xs text-muted">Text and vision tests each use one direct Gemini request without Groq fallback. The vision test checks structured JSON using a synthetic image.</p>
         </Panel>
         {data.groq && <Panel title="Groq fallback" subtitle="Automatically handles supported text and vision requests when Gemini is unavailable. Nano Banana remains the image-generation provider.">
           <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line p-3">
